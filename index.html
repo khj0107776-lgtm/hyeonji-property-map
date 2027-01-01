@@ -4,6 +4,13 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>현지공인중개사 매물지도</title>
+<link rel="manifest" href="./manifest.webmanifest">
+<meta name="theme-color" content="#5968dd">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="현지 매물지도">
+<link rel="apple-touch-icon" href="./pwa-assets/icon-192.png">
+<link rel="icon" type="image/png" sizes="192x192" href="./pwa-assets/icon-192.png">
+<script defer src="./pwa-install.js"></script>
 
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
@@ -232,6 +239,14 @@ body{overflow:auto}
 }
 </style>
 
+<style id="hyeonji-pwa-install-style">
+#hyeonjiPwaInstall{display:flex;align-items:center;justify-content:center;gap:7px;width:100%;min-height:40px;margin:0 0 8px;padding:9px 12px;border:1px solid #cfd5f7;border-radius:10px;color:#3948a5;background:#eef1ff;font-size:13px;font-weight:800;line-height:1.25;cursor:pointer}
+#hyeonjiPwaInstall:hover{background:#e5eaff}
+#hyeonjiPwaInstall:focus-visible{outline:2px solid #5968dd;outline-offset:2px}
+#hyeonjiPwaInstall[hidden]{display:none!important}
+#hyeonjiPwaInstall:disabled{opacity:.65;cursor:wait}
+#hyeonjiPwaInstall svg{width:17px;height:17px;flex:none}
+</style>
 </head>
 
 <body>
@@ -282,6 +297,8 @@ Google 로그인
 </section>
 
 <aside class="side">
+
+<button type="button" id="hyeonjiPwaInstall" hidden aria-label="현지 매물지도 앱 설치"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4"/></svg><span>현지 매물지도 앱 설치</span></button>
 
 <div class="categories">
 
