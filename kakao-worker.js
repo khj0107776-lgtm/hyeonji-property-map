@@ -15,9 +15,9 @@ let refreshPromise;
 function page(message="", status=200, extra={}) {
   return new Response(`<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>현지매물지도 카카오 알림</title>
 <style>body{font:16px system-ui,sans-serif;max-width:460px;margin:48px auto;padding:20px;color:#172c21}input,button{box-sizing:border-box;width:100%;padding:13px;margin-top:10px;font-size:16px;border-radius:8px;border:1px solid #bbb}button{background:#fae100;border:0;font-weight:700;cursor:pointer}.msg{padding:12px;background:#edf5ef}</style>
-<h1>현지매물지도 카카오 알림</h1><p>관리자 전용 연결 및 테스트 · 비밀번호 확인 후 카카오 인증을 계속하세요.</p>${message ? '<p class="msg">'+message+'</p>' : ""}
+<h1>현지매물지도 카카오 알림</h1><p>관리자 전용 연결 및 테스트 · 보안 설정을 확인한 후 인증합니다.</p>${message ? '<p class="msg">'+message+'</p>' : ""}
 <form method="post" action="/kakao/connect"><label for="setupKey">등록한 설정 비밀번호</label><input id="setupKey" name="setupKey" type="password" required autocomplete="current-password"><button>카카오톡 연결</button><button formaction="/kakao/test">테스트 알림 보내기</button></form></html>`,{
-    status,headers:{...headers,"Content-Type":"text/html; charset=utf-8","Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",...extra}
+    status,headers:{...headers,"Referrer-Policy":"same-origin","Content-Type":"text/html; charset=utf-8","Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",...extra}
   });
 }
 function json(data,status=200,origin="") {
@@ -141,8 +141,11 @@ export default {
       if(path==="/submit"&&method==="POST")return await submit(req,env,origin);
       if(path==="/"&&method==="GET")return page(u.searchParams.get("connected")==="1"?"카카오 인증 연결이 완료되었습니다. 위에서 설정 비밀번호를 입력하고 테스트 알림을 보내세요.":"");
       if(u.origin!==WORKER)return page("실제 Worker 주소에서 연결해 주세요.",400);
-      if(!env.KAKAO_KV||!env.KAKAO_REST_API_KEY||!env.KAKAO_CLIENT_SECRET||!env.KAKAO_SETUP_KEY||env.KAKAO_SETUP_KEY.length<24)
-        return page("관리자 보안 설정을 확인해 주세요.",503);
+      if(!env.KAKAO_KV)return page("저장 공간 KAKAO_KV 연결이 누락되었습니다.",503);
+      if(!env.KAKAO_REST_API_KEY)return page("KAKAO_REST_API_KEY 설정이 누락되었습니다.",503);
+      if(!env.KAKAO_CLIENT_SECRET)return page("KAKAO_CLIENT_SECRET 설정이 누락되었습니다.",503);
+      if(!env.KAKAO_SETUP_KEY)return page("KAKAO_SETUP_KEY 설정이 누락되었습니다.",503);
+      if(env.KAKAO_SETUP_KEY.length<24)return page("설정 비밀번호가 24자 미만입니다. Cloudflare에서 24자 이상으로 다시 설정해 주세요.",503);
       if((path==="/kakao/connect"||path==="/kakao/test")&&method==="POST"){
         if(origin!==WORKER||!(req.headers.get("Content-Type")||"").startsWith("application/x-www-form-urlencoded"))
           return page("허용되지 않은 요청입니다.",403);
