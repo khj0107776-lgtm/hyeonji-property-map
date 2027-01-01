@@ -25,3 +25,22 @@ self.addEventListener("fetch", (event) => {
     });
   }));
 });
+
+/* A received in-app reception notification can return the administrator to the map. */
+self.addEventListener("notificationclick", (event) => {
+  if(event.notification.tag!=="hyeonji-inquiry")return;
+  event.notification.close();
+  event.waitUntil((async()=>{
+    const windows=await self.clients.matchAll({type:"window",includeUncontrolled:true});
+    const existing=windows.find(client=>{
+      const url=new URL(client.url);
+      return url.origin===SCOPE_URL.origin&&url.pathname.startsWith(SCOPE_URL.pathname);
+    });
+    if(existing){
+      await existing.focus();
+      existing.postMessage({type:"HYEONJI_OPEN_RECEPTION"});
+      return;
+    }
+    await self.clients.openWindow(SCOPE_URL.href);
+  })());
+});
