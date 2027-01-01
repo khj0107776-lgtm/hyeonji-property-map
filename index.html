@@ -2636,6 +2636,43 @@ true
 
 
 
+/* New inquiries: persist once, then send the Kakao notice through our own Worker.
+   Keep the existing direct Firestore path as a safe fallback if the Worker is unavailable. */
+let hyeonjiPendingReception=null;
+async function hyeonjiSaveReception(data){
+  const fingerprint=JSON.stringify(data);
+  if(!hyeonjiPendingReception||hyeonjiPendingReception.fingerprint!==fingerprint){
+    const id=crypto.randomUUID ? crypto.randomUUID() : (()=>{const b=crypto.getRandomValues(new Uint8Array(16));b[6]=(b[6]&15)|64;b[8]=(b[8]&63)|128;const h=[...b].map(x=>x.toString(16).padStart(2,"0")).join("");return h.slice(0,8)+"-"+h.slice(8,12)+"-"+h.slice(12,16)+"-"+h.slice(16,20)+"-"+h.slice(20);})();
+    hyeonjiPendingReception={fingerprint,id};
+  }
+  const id=hyeonjiPendingReception.id;
+  let response=null, result=null;
+  const controller=new AbortController();
+  const timeout=setTimeout(()=>controller.abort(),40000);
+  try{
+    response=await fetch("https://damp-waterfall-fd9f.khj0107776.workers.dev/submit",{
+      method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...data,id}),signal:controller.signal,credentials:"omit"
+    });
+    result=await response.json().catch(()=>null);
+  }catch(error){
+    console.warn("매물접수 알림 서버에 연결하지 못했습니다.");
+  }finally{clearTimeout(timeout);}
+  if(response?.ok && result?.saved===true){
+    hyeonjiPendingReception=null;
+    console.info("매물접수 저장 완료; 카카오 알림:",result.alerted===true?"전송 성공":result.duplicate?"중복 요청 방지":"전송 실패");
+    return result;
+  }
+  if(response&&response.status>=400&&response.status<500){
+    if(response.status===429)throw new Error("접수 요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.");
+    throw new Error("입력한 매물 정보를 확인하고 다시 시도해 주세요.");
+  }
+  // Same document ID on both paths: a network failure cannot create a second inquiry.
+  await db.collection("inquiries").doc("r-"+id).set({...data,createdAt:firebase.firestore.FieldValue.serverTimestamp()});
+  hyeonjiPendingReception=null;
+  console.warn("매물접수 저장 완료; 카카오 알림 서버 오류로 기본 접수 방식 사용.");
+  return {saved:true,alerted:false,fallback:true};
+}
+
 async function submitReception(){
 
 const name=
@@ -2709,28 +2746,7 @@ try{
   로그인하지 않은 고객도 접수 가능
 */
 
-await db
-.collection(
-"inquiries"
-)
-.add({
-
-name:name,
-
-phone:phone,
-
-type:type,
-
-address:address,
-
-description:description,
-
-createdAt:
-firebase.firestore
-.FieldValue
-.serverTimestamp()
-
-});
+await hyeonjiSaveReception({name,phone,type,address,description});
 
 
 alert(
