@@ -4513,7 +4513,7 @@ window.openDetailPage=function(id){
       '<div class="detail-row">'+
       '<div class="detail-label">매물설명</div>'+
       '<div class="detail-value detail-description" id="detailDescription">'+
-      escapeHtml(p.description||"-")+
+      escapeHtml(cleanMapDescription(p.description)||"-")+
       '</div></div>'+
       ((auth.currentUser && auth.currentUser.email===ADMIN_EMAIL)
         ? '<div class="detail-row" id="detailAdminMemoRow">'+
@@ -4753,17 +4753,75 @@ window.selectCategory=function(category,button){
 
 /* ---------- 데이터 로딩 ---------- */
 
+
+/* Clean only obsolete imported source boilerplate. No outside requests or listing data changes. */
+function cleanMapDescription(value){
+  if(typeof value!=="string"||!value)return value;
+  let t=value;
+  // Strip the generated source/status label, including its adjacent delimiter.
+  t=t.replace(/(^|[\n·•|])[\t ]*당근[\t ]*(?:부동산[\t ]*)?판매[\t ]*중(?:인)?(?:[\t ]*매물)?(?:[\t ]*(?:입니다|임)\.?|[\t ]*[.!])?[\t ]*(?:[·•|:：\-–—][\t ]*)?/gm,"$1");
+  t=t.replace(/당근[\t ]*(?:부동산[\t ]*)?판매[\t ]*중(?:인)?(?:[\t ]*매물)?(?:[\t ]*(?:입니다|임)\.?)?[\t ]*(?:[·•|:：\-–—][\t ]*)?/g,"");
+  // Replace the earlier generated instruction with the site's neutral detail guidance.
+  t=t.replace(/(?:상세\s*정보(?:\s*(?:와|및)\s*(?:최신\s*)?거래\s*상태)?\s*(?:는|은|를|을|도)?\s*)?당근\s*(?:부동산\s*)?(?:매물\s*)?원\s*(?:문|분)\s*(?:페이지\s*)?(?:에서|으로|을|를)?\s*(?:확인\s*(?:해\s*주세요|해주세요|해주십시오|하세요|바랍니다|부탁드립니다|하시기\s*바랍니다|가능합니다)|확인)(?:[.!。])?/g,"상세정보에서 확인해 주세요.");
+  // For only changed records, normalize leftover empty separators and repeated directions.
+  if(t===value)return value;
+  t=t.replace(/(?:상세정보에서 확인해 주세요\.\s*){2,}/g,"상세정보에서 확인해 주세요.").replace(/^[\t ]*[·•|][\t ]*/gm,"").trim();
+  return t||"상세정보에서 확인해 주세요.";
+}
+function mapDescriptionPatch(raw){
+  const patch={};
+  for(const k of ["description","설명","매물설명","매물 설명"]){
+    if(typeof raw?.[k]!=="string")continue;
+    const clean=cleanMapDescription(raw[k]);
+    if(clean!==raw[k])patch[k]=clean;
+  }
+  return patch;
+}
+let mapDescriptionMigrationInProgress=false;
+async function persistCleanMapDescriptions(ids){
+  // Public pages show the cleaned text immediately. Only the existing administrator
+  // session can persist those exact wording changes; transactions preserve live edits.
+  if(mapDescriptionMigrationInProgress||!ids.length||!auth.currentUser||auth.currentUser.email!==ADMIN_EMAIL)return;
+  mapDescriptionMigrationInProgress=true;
+  let changed=0,failed=0;
+  try{
+    for(let i=0;i<ids.length;i+=6){
+      if(!auth.currentUser||auth.currentUser.email!==ADMIN_EMAIL)break;
+      await Promise.all(ids.slice(i,i+6).map(async id=>{
+        try{
+          const updated=await db.runTransaction(async tx=>{
+            const ref=db.collection("properties").doc(id),snap=await tx.get(ref);
+            if(!snap.exists)return false;
+            const patch=mapDescriptionPatch(snap.data()||{});
+            if(!Object.keys(patch).length)return false;
+            tx.update(ref,patch);return true;
+          });
+          if(updated)changed++;
+        }catch(e){failed++;}
+      }));
+      // Avoid repeating permission failures for the whole collection.
+      if(!changed&&failed>=12)break;
+    }
+  }finally{
+    mapDescriptionMigrationInProgress=false;
+    console.info("매물설명 문구 정리: "+changed+"건 저장, "+failed+"건 실패");
+  }
+}
+
 window.loadProperties=async function(){
 
   try{
 
     const snapshot=await db.collection("properties").get();
 
+    const descriptionCleanupIds=[];
     properties=[];
 
     snapshot.forEach(doc=>{
 
       const data=doc.data()||{};
+      const descriptionPatch=mapDescriptionPatch(data);
+      if(Object.keys(descriptionPatch).length){descriptionCleanupIds.push(doc.id);Object.assign(data,descriptionPatch);}
 
       if(!data.propertyNumber){
         /* 기존 매물은 ID 기반 임시 번호를 화면에서만 안정적으로 사용 */
@@ -4792,6 +4850,7 @@ window.loadProperties=async function(){
     if(map)drawMarkers();
 
     openSharedPropertyFromUrl();
+    if(descriptionCleanupIds.length&&auth.currentUser?.email===ADMIN_EMAIL)void persistCleanMapDescriptions(descriptionCleanupIds);
 
   }catch(error){
 
@@ -4916,7 +4975,7 @@ window.saveProperty=async function(){
     daangnNumber:daangnNumber,
     detailUrl:detailUrl,
     description:
-      document.getElementById("fDescription").value.trim(),
+      cleanMapDescription(document.getElementById("fDescription").value.trim()),
     adminMemo:
       document.getElementById("fAdminMemo")?.value.trim()||"",
     buildingRegister:
@@ -5646,10 +5705,10 @@ row,
 ),
 
 description:
-getExcelValue(
+cleanMapDescription(getExcelValue(
 row,
 ["설명","매물설명","매물 설명","description"]
-),
+)),
 
 image:
 getExcelValue(
