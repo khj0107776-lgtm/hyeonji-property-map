@@ -41,6 +41,14 @@
         "limit": 20,
         "period": 60
       }
+    },
+    {
+      "name": "DETAIL_RATE",
+      "namespace_id": "2027010203",
+      "simple": {
+        "limit": 30,
+        "period": 60
+      }
     }
   ]
 }
