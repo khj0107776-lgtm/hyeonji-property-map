@@ -1,3 +1,4 @@
+// Initial Cloudflare Git integration deployment.
 const WORKER = "https://damp-waterfall-fd9f.khj0107776.workers.dev";
 const SITE = "https://xn--h49a2pg78b2mgp5b63a878c.kr";
 const ORIGINS = new Set([SITE, "https://www.xn--h49a2pg78b2mgp5b63a878c.kr", "https://khj0107776-lgtm.github.io"]);
