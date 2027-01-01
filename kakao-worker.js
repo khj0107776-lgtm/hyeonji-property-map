@@ -15,7 +15,7 @@ let refreshPromise;
 function page(message="", status=200, extra={}) {
   return new Response(`<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>현지매물지도 카카오 알림</title>
 <style>body{font:16px system-ui,sans-serif;max-width:460px;margin:48px auto;padding:20px;color:#172c21}input,button{box-sizing:border-box;width:100%;padding:13px;margin-top:10px;font-size:16px;border-radius:8px;border:1px solid #bbb}button{background:#fae100;border:0;font-weight:700;cursor:pointer}.msg{padding:12px;background:#edf5ef}</style>
-<h1>현지매물지도 카카오 알림</h1><p>관리자 전용 연결 및 테스트</p>${message ? '<p class="msg">'+message+'</p>' : ""}
+<h1>현지매물지도 카카오 알림</h1><p>관리자 전용 연결 및 테스트 · 비밀번호 확인 후 카카오 인증을 계속하세요.</p>${message ? '<p class="msg">'+message+'</p>' : ""}
 <form method="post" action="/kakao/connect"><label for="setupKey">등록한 설정 비밀번호</label><input id="setupKey" name="setupKey" type="password" required autocomplete="current-password"><button>카카오톡 연결</button><button formaction="/kakao/test">테스트 알림 보내기</button></form></html>`,{
     status,headers:{...headers,"Content-Type":"text/html; charset=utf-8","Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",...extra}
   });
@@ -156,7 +156,8 @@ export default {
         const state=payload+"."+await signState(payload,env.KAKAO_SETUP_KEY);
         const login=new URL("https://kauth.kakao.com/oauth/authorize");
         login.search=new URLSearchParams({client_id:env.KAKAO_REST_API_KEY,redirect_uri:REDIRECT,response_type:"code",scope:"talk_message",state}).toString();
-        return new Response(null,{status:302,headers:{...headers,Location:login.toString(),"Set-Cookie":cookie+"="+state+"; HttpOnly; Secure; SameSite=Lax; Path=/kakao/callback; Max-Age=600"}});
+        const href=login.toString().replace(/&/g,"&amp;").replace(/"/g,"&quot;");
+        return new Response(`<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>카카오 인증 계속</title><style>body{font:16px system-ui,sans-serif;max-width:460px;margin:48px auto;padding:20px;color:#172c21}a{display:block;padding:16px;text-align:center;background:#fae100;border-radius:8px;color:#172c21;font-weight:700;text-decoration:none}</style><h1>비밀번호 확인 완료</h1><p>아래 버튼을 눌러 카카오 계정 인증을 진행하세요.</p><a href="${href}" rel="noreferrer">카카오 계정 인증 계속</a></html>`,{status:200,headers:{...headers,"Content-Type":"text/html; charset=utf-8","Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'","Set-Cookie":cookie+"="+state+"; HttpOnly; Secure; SameSite=Lax; Path=/kakao/callback; Max-Age=600"}});
       }
       if(path==="/kakao/callback"&&method==="GET"){
         if(!await validState(u.searchParams.get("state"),req,env.KAKAO_SETUP_KEY)||!u.searchParams.get("code"))
