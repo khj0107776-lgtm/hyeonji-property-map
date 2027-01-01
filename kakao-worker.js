@@ -137,16 +137,58 @@ async function submit(req,env,origin,ctx) {
   try{const sending=sendMemo(env);ctx?.waitUntil(sending.catch(()=>{}));await sending;}catch(e){alerted=false;console.warn("inquiry_alert_failed",e.message);}
   return json({saved:true,alerted},200,origin);
 }
+
+/* Administrator-requested reading of the public structured Daangn listing.
+   Never accept an arbitrary URL, credentials to Daangn, or write Firestore here. */
+const DETAIL_FIREBASE_KEY = "AIzaSyAC9YI78OLAKD4KJNJZTT6KRrhevG5GpVM";
+const DETAIL_ADMIN_EMAIL = "khj0107776@gmail.com";
+const DETAIL_LABELS=["매물번호","사용승인일 (연식)","사용승인일","방향","입주 가능일","입주가능일","입주 시기","총 주차 대수","주차 대수","방/욕실 수","욕실 수","층","층수","건축물 용도","관리비","엘리베이터","승강기","전용면적","대지면적"];
+async function daangnDetails(req,env,origin){
+  if(!ORIGINS.has(origin))return json({error:"origin"},403);
+  if(!env.DETAIL_RATE)return json({error:"not_ready"},503,origin);
+  if(!(req.headers.get("Content-Type")||"").startsWith("application/json"))return json({error:"format"},400,origin);
+  let d;try{d=JSON.parse(await readBody(req,16000));}catch{return json({error:"format"},400,origin);}
+  if(!d||typeof d.id!=="string"||!/^\d{1,20}$/.test(d.id)||typeof d.idToken!=="string"||d.idToken.length>12000)return json({error:"format"},400,origin);
+  const limit=await env.DETAIL_RATE.limit({key:req.headers.get("CF-Connecting-IP")||"unknown"});
+  if(!limit.success)return json({error:"rate_limited"},429,origin);
+  const verify=await fetch("https://identitytoolkit.googleapis.com/v1/accounts:lookup?key="+encodeURIComponent(DETAIL_FIREBASE_KEY),{
+    method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({idToken:d.idToken}),signal:AbortSignal.timeout(10000)
+  });
+  if(!verify.ok)return json({error:"auth"},401,origin);
+  const account=(await verify.json()).users?.[0];
+  if(!account||account.email!==DETAIL_ADMIN_EMAIL||!account.emailVerified||account.disabled)return json({error:"auth"},403,origin);
+  const src=await fetch("https://realty.daangn.com/articles/"+d.id,{
+    method:"GET",redirect:"error",headers:{"Accept":"text/html","Accept-Language":"ko-KR,ko;q=0.9"},signal:AbortSignal.timeout(15000)
+  });
+  if(!src.ok||!(src.headers.get("Content-Type")||"").includes("text/html"))return json({error:"source_unavailable",status:src.status},502,origin);
+  const raw=Object.create(null);
+  let rewriter=new HTMLRewriter();
+  for(const label of DETAIL_LABELS){
+    rewriter=rewriter.on("#information [data-guide-row="+JSON.stringify(label)+"] > div",{
+      element(){raw[label]="";},
+      text(chunk){if((raw[label]||"").length<1500)raw[label]=(raw[label]||"")+chunk.text;}
+    });
+  }
+  const stream=rewriter.transform(src).body;
+  const reader=stream.getReader();let bytes=0;
+  while(true){const {done,value}=await reader.read();if(done)break;bytes+=value.byteLength;if(bytes>5000000){await reader.cancel();return json({error:"source_too_large"},502,origin);}}
+  const rows={};
+  for(const label of DETAIL_LABELS){const v=(raw[label]||"").replace(/\s+/g," ").replace(/\s*상세보기\s*$/,"").trim();if(v)rows[label]=v;}
+  if(rows["매물번호"]!==d.id||Object.keys(rows).length<2)return json({error:"source_unavailable"},502,origin);
+  return json({id:d.id,rows},200,origin);
+}
+
 export default {
   async fetch(req,env,ctx) {
     const u=new URL(req.url),path=u.pathname,method=req.method,origin=req.headers.get("Origin")||"";
-    if(path==="/submit"&&method==="OPTIONS"){
+    if((path==="/submit"||path==="/daangn/details")&&method==="OPTIONS"){
       if(!ORIGINS.has(origin))return json({error:"origin"},403);
       return new Response(null,{status:204,headers:{"Access-Control-Allow-Origin":origin,"Access-Control-Allow-Methods":"POST, OPTIONS","Access-Control-Allow-Headers":"Content-Type","Vary":"Origin","Access-Control-Max-Age":"600"}});
     }
     try{
       if(path==="/submit"&&method==="POST")return await submit(req,env,origin,ctx);
-      if(path==="/health"&&method==="GET")return json({ready:!!(env.INQUIRY_IP_RATE&&env.INQUIRY_BURST_RATE&&env.KAKAO_KV&&env.KAKAO_REST_API_KEY&&env.KAKAO_CLIENT_SECRET)},200,origin);
+      if(path==="/daangn/details"&&method==="POST")return await daangnDetails(req,env,origin);
+      if(path==="/health"&&method==="GET")return json({daangnDetails:!!env.DETAIL_RATE,ready:!!(env.INQUIRY_IP_RATE&&env.INQUIRY_BURST_RATE&&env.KAKAO_KV&&env.KAKAO_REST_API_KEY&&env.KAKAO_CLIENT_SECRET)},200,origin);
       if(path==="/"&&method==="GET")return page(u.searchParams.get("connected")==="1"?"카카오 인증 연결이 완료되었습니다. 위에서 설정 비밀번호를 입력하고 테스트 알림을 보내세요.":"");
       if(u.origin!==WORKER)return page("실제 Worker 주소에서 연결해 주세요.",400);
       if(!env.KAKAO_KV)return page("저장 공간 KAKAO_KV 연결이 누락되었습니다.",503);
@@ -181,7 +223,7 @@ export default {
       return json({error:"not_found"},404,origin);
     }catch(e){
       console.warn("worker_request_failed");
-      return path==="/submit"?json({error:"server_error"},503,origin):page("요청을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.",503);
+      return (path==="/submit"||path==="/daangn/details")?json({error:"server_error"},503,origin):page("요청을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.",503);
     }
   }
 };
