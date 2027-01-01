@@ -1602,7 +1602,7 @@ async function hDetailFetch(id){
   const result=await resp.json().catch(()=>null);
   if(!resp.ok||result?.id!==id||!result.rows){
     const error=new Error(resp.status===401||resp.status===403?"관리자 인증 또는 원문 접근을 확인해주세요.":resp.status===429?"조회 한도에 도달했습니다. 잠시 후 다시 시도해주세요.":"당근 원문 상세정보를 읽지 못했습니다. 원문에서 직접 확인해주세요.");
-    error.status=resp.status;error.sourceStatus=result?.status;throw error;
+    error.message+=" ("+resp.status+" / "+(result?.error||"응답 오류")+" / "+(result?.status||"-")+")";error.status=resp.status;error.sourceStatus=result?.status;throw error;
   }
   return hDetailFromRows(result.rows);
 }
@@ -1641,21 +1641,21 @@ window.hDetailBackfill=async function(){
   hDetailBatchRunning=true;hDetailBatchStop=false;
   const btn=document.getElementById("hDetailBatchBtn"),stop=document.getElementById("hDetailStopBtn"),status=document.getElementById("hDetailBatchStatus");
   btn.disabled=true;stop.hidden=false;
-  let done=0,changed=0,failed=0,unresolved=0,consecutive=0,blocked=false,lastRequest=0;
+  let reason="",skipped=0;let done=0,changed=0,failed=0,unresolved=0,consecutive=0,blocked=false,lastRequest=0;
   try{
     for(const p of candidates){
       if(hDetailBatchStop||!hDetailIsAdmin())break;
       const id=getDaangnNumber(p);let fields={},checked=false;
       status.textContent="상세정보 보완 중 "+(done+1)+" / "+candidates.length+" · "+changed+"건 수정";
       if(id&&hDetailMissing(p)){
-        if(blocked){failed++;done++;continue;}
+        if(blocked){skipped++;done++;continue;}
         const wait=Math.max(0,2300-(Date.now()-lastRequest));
         if(wait)await new Promise(resolve=>setTimeout(resolve,wait));
         if(hDetailBatchStop)break;
         lastRequest=Date.now();
         try{fields=await hDetailFetch(id);checked=true;consecutive=0;}
         catch(e){
-          failed++;consecutive++;
+          reason=e.message;failed++;consecutive++;
           if(e.status===401||e.status===403||e.status===429||[403,429].includes(e.sourceStatus)||consecutive>=3){
             blocked=true;status.textContent=e.message+" 남은 원문 조회를 중단했습니다.";
           }
@@ -1679,7 +1679,7 @@ window.hDetailBackfill=async function(){
     }
   }finally{
     hDetailBatchRunning=false;btn.disabled=false;stop.hidden=true;
-    status.textContent="완료: "+done+"건 확인, "+changed+"건 보완, "+failed+"건 조회·저장 실패 / "+unresolved+"건 변경 없음"+(hDetailBatchStop?" (중지됨)":"")+(blocked?" · 원문 조회 중단":"");
+    status.textContent="완료: "+(done-skipped)+"건 확인, "+changed+"건 보완, "+failed+"건 조회·저장 실패 / "+unresolved+"건 변경 없음"+(hDetailBatchStop?" (중지됨)":"")+(blocked?" · 미조회 "+skipped+"건 · "+reason:"");
     await loadProperties();renderRegisteredProperties();
   }
 };
