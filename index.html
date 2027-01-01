@@ -4763,6 +4763,11 @@ function cleanMapDescription(value){
   t=t.replace(/당근[\t ]*(?:부동산[\t ]*)?판매[\t ]*중(?:인)?(?:[\t ]*매물)?(?:[\t ]*(?:입니다|임)\.?)?[\t ]*(?:[·•|:：\-–—][\t ]*)?/g,"");
   // Replace the earlier generated instruction with the site's neutral detail guidance.
   t=t.replace(/(?:상세\s*정보(?:\s*(?:와|및)\s*(?:최신\s*)?거래\s*상태)?\s*(?:는|은|를|을|도)?\s*)?당근\s*(?:부동산\s*)?(?:매물\s*)?원\s*(?:문|분)\s*(?:페이지\s*)?(?:에서|으로|을|를)?\s*(?:확인\s*(?:해\s*주세요|해주세요|해주십시오|하세요|바랍니다|부탁드립니다|하시기\s*바랍니다|가능합니다)|확인)(?:[.!。])?/g,"상세정보에서 확인해 주세요.");
+  // Remove the import-only conversion note, without touching actual area values.
+  t=t.replace(/면적은\s*당근\s*(?:부동산\s*)?(?:매물\s*)?목록(?:의|에서)?\s*(?:평\s*수치(?:를|을)?|평수(?:를|을)?|평\s*단위(?:를|을)?)\s*(?:㎡|m²|제곱미터)\s*(?:로|으로)\s*환산(?:했고\s*[,，]?\s*미확인\s*상세\s*항목은\s*원문을\s*참조해\s*주세요|했습니다|하였습니다|했으며|했고|한\s*값입니다)\s*[.!。]?/g,"");
+  t=t.replace(/미확인\s*상세\s*항목은\s*(?:당근\s*)?원문을\s*참조해\s*주세요[.!。]?/g,"상세정보에서 확인해 주세요.");
+  // The occupancy row already displays the generated immediate-occupancy label.
+  t=t.replace(/(^|[.!。·\n;])[\t ]*입주\s*[:：]\s*즉시\s*입주(?:\s*가능)?\s*(?:[.!。]|(?=$|\n))/g,"$1");
   // For only changed records, normalize leftover empty separators and repeated directions.
   if(t===value)return value;
   t=t.replace(/(?:상세정보에서 확인해 주세요\.\s*){2,}/g,"상세정보에서 확인해 주세요.").replace(/^[\t ]*[·•|][\t ]*/gm,"").trim();
