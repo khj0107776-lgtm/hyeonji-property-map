@@ -7443,11 +7443,31 @@ window.addEventListener("popstate",function(){
   #hyeonjiFooter .copyright{margin-left:auto}
 }
 
+#hyeonjiToolbar .h-mobile-reset{display:none}
 @media (max-width:900px){
-  #hyeonjiTopNav,#hyeonjiToolbar,#hyeonjiFooter{display:none!important}
+  #hyeonjiTopNav,#hyeonjiFooter{display:none!important}
   .side>.categories,.side>.reception-btn{display:flex!important}
-  .side>.admin-btn{display:block!important}
   .property-list{display:block!important}
+  /* Keep the mobile map inside its own area, clear of the controls and cards. */
+  .map-area{height:75vh!important;min-height:500px!important;overflow:hidden!important}
+  .map-area #map{height:100%!important;min-height:0!important}
+  #hyeonjiToolbar{
+    display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr));
+    gap:7px;position:relative;z-index:35;width:100%;margin:7px 0 4px;
+    padding:9px;background:#f7f9fc;border:1px solid #e2e6ed;border-radius:10px;
+    box-sizing:border-box;touch-action:manipulation
+  }
+  #hyeonjiToolbar .h-filter,#hyeonjiToolbar .h-mobile-reset{
+    width:100%;min-width:0!important;max-width:100%;height:44px;
+    padding:0 8px;font-size:16px;font-weight:700;color:#343946;
+    background:#fff;border:1px solid #dfe4ec;border-radius:8px;
+    box-sizing:border-box;touch-action:manipulation
+  }
+  #hyeonjiToolbar .h-mobile-reset{display:block;color:#2878e6;cursor:pointer}
+  #hyeonjiToolbar .h-toolbar-spacer,#hyeonjiToolbar .h-view-btn{display:none!important}
+  #hyeonjiToolbar .h-filter:focus-visible,#hyeonjiToolbar .h-mobile-reset:focus-visible{
+    outline:2px solid #2878e6;outline-offset:1px
+  }
 }
 </style>
 <script id="hyeonji-reference-layout-script-v2">
@@ -7469,11 +7489,11 @@ window.addEventListener("popstate",function(){
         var rent=num(p.rent??p['월세(만원)']??p['월세']);
         var jeonse=num(p.jeonsePrice??p['전세가(만원)']??p['전세가']);
         var sale=num(p.salePrice??p['매물가(만원)']??p['매매가(만원)']??p['매매가']);
-        var sqm=num(p.area); var py=sqm/3.305785;
+        var sqm=num(p.area); var py=Math.round(sqm/3.305785*10)/10; // match displayed pyeong precision
         if(trade==='rent' && !(rent>0))return false;
         if(trade==='jeonse' && !(jeonse>0))return false;
         if(trade==='sale' && !(sale>0))return false;
-        if(area==='small' && !(py<=20))return false;
+        if(area==='small' && !(sqm>0&&py<=20))return false;
         if(area==='medium' && !(py>20&&py<50))return false;
         if(area==='large' && !(py>=50))return false;
         if(price==='under50' && !(rent>0&&rent<=50))return false;
@@ -7498,23 +7518,24 @@ window.addEventListener("popstate",function(){
   }
 
   function setupReferenceLayout(){
-    if(window.innerWidth<=900 || document.getElementById('hyeonjiTopNav')) return;
+    if(document.getElementById('hyeonjiTopNav')) return;
     var header=document.querySelector('.header');
     var main=document.querySelector('.main');
     var side=document.querySelector('.side');
     var cats=side&&side.querySelector('.categories');
-    var reception=document.getElementById('adminManageBtn')?.previousElementSibling;
+    var reception=side&&side.querySelector('.reception-btn');
     var admin=document.getElementById('adminManageBtn');
     var search=document.querySelector('.search-box');
-    if(!header||!main||!side||!cats||!search)return;
+    var mapArea=search&&search.closest('.map-area');
+    var count=document.getElementById('countLine');
+    if(!header||!main||!side||!cats||!search||!mapArea||!count)return;
 
     var nav=document.createElement('div');nav.id='hyeonjiTopNav';
-    header.insertAdjacentElement('afterend',nav);nav.appendChild(cats);
+    header.insertAdjacentElement('afterend',nav);
     var actions=document.createElement('div');actions.className='nav-actions';nav.appendChild(actions);
-    if(reception&&reception.classList.contains('reception-btn'))actions.appendChild(reception);
-    if(admin)actions.appendChild(admin);
 
-    var toolbar=document.createElement('div');toolbar.id='hyeonjiToolbar';nav.insertAdjacentElement('afterend',toolbar);toolbar.appendChild(search);
+    var toolbar=document.createElement('div');toolbar.id='hyeonjiToolbar';
+    toolbar.setAttribute('role','group');toolbar.setAttribute('aria-label','매물 필터 검색');
     var trade=document.createElement('select');trade.className='h-filter';trade.id='hTradeFilter';
     [['','전체 거래유형'],['rent','월세'],['jeonse','전세'],['sale','매매']].forEach(x=>trade.appendChild(makeOption(x[0],x[1])));toolbar.appendChild(trade);
     var area=document.createElement('select');area.className='h-filter';area.id='hAreaFilter';
@@ -7529,7 +7550,40 @@ window.addEventListener("popstate",function(){
     var grid=document.createElement('button');grid.type='button';grid.className='h-view-btn active';grid.textContent='▦';grid.title='2열 보기';toolbar.appendChild(grid);
     var list=document.createElement('button');list.type='button';list.className='h-view-btn';list.textContent='☷';list.title='1열 보기';toolbar.appendChild(list);
 
-    [trade,area,price,theme,sort].forEach(el=>el.addEventListener('change',function(){window.renderProperties&&window.renderProperties();window.drawMarkers&&window.drawMarkers();}));
+    var controls=[trade,area,price,theme,sort];
+    ['거래유형','면적','가격','테마','정렬'].forEach(function(label,i){controls[i].setAttribute('aria-label',label);});
+    var refreshFilters=function(){
+      if(typeof window.renderProperties==='function')window.renderProperties();
+      if(typeof window.drawMarkers==='function')window.drawMarkers();
+    };
+    controls.forEach(el=>el.addEventListener('change',refreshFilters));
+    var reset=document.createElement('button');reset.type='button';reset.className='h-mobile-reset';reset.textContent='필터 초기화';
+    reset.addEventListener('click',function(){
+      controls.forEach(function(el){el.selectedIndex=0;});
+      refreshFilters();
+    });
+    toolbar.appendChild(reset);
+
+    // Move the same controls between desktop and mobile, preserving selections and listeners.
+    var desktop=window.matchMedia('(min-width:901px)');
+    function arrangeLayout(){
+      if(desktop.matches){
+        nav.insertBefore(cats,actions);
+        if(reception)actions.appendChild(reception);
+        if(admin)actions.appendChild(admin);
+        nav.insertAdjacentElement('afterend',toolbar);
+        toolbar.insertBefore(search,toolbar.firstChild);
+      }else{
+        side.insertBefore(toolbar,count);
+        side.insertBefore(cats,toolbar);
+        if(reception)side.insertBefore(reception,toolbar);
+        if(admin)side.insertBefore(admin,toolbar);
+        mapArea.appendChild(search);
+      }
+    }
+    arrangeLayout();
+    if(desktop.addEventListener)desktop.addEventListener('change',arrangeLayout);
+    else if(desktop.addListener)desktop.addListener(arrangeLayout);
     grid.addEventListener('click',function(){document.body.classList.remove('one-column-list');grid.classList.add('active');list.classList.remove('active');});
     list.addEventListener('click',function(){document.body.classList.add('one-column-list');list.classList.add('active');grid.classList.remove('active');});
 
