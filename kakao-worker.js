@@ -1,0 +1,174 @@
+const WORKER = "https://damp-waterfall-fd9f.khj0107776.workers.dev";
+const SITE = "https://xn--h49a2pg78b2mgp5b63a878c.kr";
+const ORIGINS = new Set([SITE, "https://www.xn--h49a2pg78b2mgp5b63a878c.kr", "https://khj0107776-lgtm.github.io"]);
+const REDIRECT = WORKER + "/kakao/callback";
+const TOKEN_KEY = "kakao:tokens:v1";
+const PROJECT = "projects/hyunji-8fc9c/databases/(default)";
+const TYPES = new Set(["상가", "공장", "토지", "원·투룸", "주택", "아파트", "단기"]);
+const utf8 = new TextEncoder();
+const headers = {"Cache-Control":"no-store","Referrer-Policy":"no-referrer","X-Content-Type-Options":"nosniff"};
+const cookie = "hyeonji_oauth";
+const clearCookie = cookie+"=; HttpOnly; Secure; SameSite=Lax; Path=/kakao/callback; Max-Age=0";
+let refreshPromise;
+
+function page(message="", status=200, extra={}) {
+  return new Response(`<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>현지매물지도 카카오 알림</title>
+<style>body{font:16px system-ui,sans-serif;max-width:460px;margin:48px auto;padding:20px;color:#172c21}input,button{box-sizing:border-box;width:100%;padding:13px;margin-top:10px;font-size:16px;border-radius:8px;border:1px solid #bbb}button{background:#fae100;border:0;font-weight:700;cursor:pointer}.msg{padding:12px;background:#edf5ef}</style>
+<h1>현지매물지도 카카오 알림</h1><p>관리자 전용 연결 및 테스트</p>${message ? '<p class="msg">'+message+'</p>' : ""}
+<form method="post" action="/kakao/connect"><label for="setupKey">등록한 설정 비밀번호</label><input id="setupKey" name="setupKey" type="password" required autocomplete="current-password"><button>카카오톡 연결</button><button formaction="/kakao/test">테스트 알림 보내기</button></form></html>`,{
+    status,headers:{...headers,"Content-Type":"text/html; charset=utf-8","Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",...extra}
+  });
+}
+function json(data,status=200,origin="") {
+  return new Response(JSON.stringify(data),{status,headers:{...headers,"Content-Type":"application/json; charset=utf-8",...(ORIGINS.has(origin)?{"Access-Control-Allow-Origin":origin,"Vary":"Origin"}:{})}});
+}
+async function readBody(req,max) {
+  if(Number(req.headers.get("Content-Length"))>max) throw new Error("body_limit");
+  const reader=req.body?.getReader(),decoder=new TextDecoder();
+  if(!reader) return "";
+  let size=0,text="";
+  while(true){
+    const {done,value}=await reader.read();
+    if(done) break;
+    size+=value.length;
+    if(size>max){await reader.cancel();throw new Error("body_limit");}
+    text+=decoder.decode(value,{stream:true});
+  }
+  return text+decoder.decode();
+}
+async function sameSecret(a,b) {
+  if(typeof a!=="string"||typeof b!=="string")return false;
+  const [x,y]=await Promise.all([crypto.subtle.digest("SHA-256",utf8.encode(a)),crypto.subtle.digest("SHA-256",utf8.encode(b))]);
+  const aa=new Uint8Array(x),bb=new Uint8Array(y);
+  let diff=0; for(let i=0;i<aa.length;i++)diff|=aa[i]^bb[i];
+  return diff===0;
+}
+async function signState(payload,key) {
+  const k=await crypto.subtle.importKey("raw",utf8.encode(key),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
+  return [...new Uint8Array(await crypto.subtle.sign("HMAC",k,utf8.encode(payload)))].map(b=>b.toString(16).padStart(2,"0")).join("");
+}
+async function validState(state,req,key) {
+  if(!state||!/^[-0-9a-f]+\.\d{13}\.[0-9a-f]{64}$/.test(state))return false;
+  const [,time,sig]=state.split(".");
+  const age=Date.now()-Number(time);
+  if(age<0||age>600000)return false;
+  const fromCookie=(req.headers.get("Cookie")||"").split(";").map(x=>x.trim()).find(x=>x.startsWith(cookie+"="))?.slice(cookie.length+1);
+  if(!await sameSecret(state,fromCookie))return false;
+  return sameSecret(sig,await signState(state.slice(0,state.lastIndexOf(".")),key));
+}
+async function tokenRequest(env,params) {
+  const r=await fetch("https://kauth.kakao.com/oauth/token",{
+    method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},
+    body:new URLSearchParams({...params,client_id:env.KAKAO_REST_API_KEY,client_secret:env.KAKAO_CLIENT_SECRET}),signal:AbortSignal.timeout(12000)
+  });
+  const data=await r.json().catch(()=>({}));
+  if(!r.ok||!data.access_token||!Number.isFinite(data.expires_in))throw new Error("kakao_token_"+r.status);
+  return data;
+}
+async function storeToken(env,data,old={}) {
+  const t={access_token:data.access_token,refresh_token:data.refresh_token||old.refresh_token,expiresAt:Date.now()+data.expires_in*1000};
+  if(!t.refresh_token)throw new Error("no_refresh_token");
+  await env.KAKAO_KV.put(TOKEN_KEY,JSON.stringify(t));
+  return t;
+}
+async function getToken(env,force=false) {
+  const t=await env.KAKAO_KV.get(TOKEN_KEY,"json");
+  if(!t?.refresh_token)throw new Error("not_connected");
+  if(!force&&t.access_token&&t.expiresAt>Date.now()+60000)return t.access_token;
+  if(!refreshPromise)refreshPromise=(async()=>storeToken(env,await tokenRequest(env,{grant_type:"refresh_token",refresh_token:t.refresh_token}),t))();
+  try{return (await refreshPromise).access_token;}finally{refreshPromise=undefined;}
+}
+async function sendMemo(env,test=false) {
+  const template={object_type:"text",text:test?"현지매물지도 카카오톡 연결 테스트입니다.":"🔔 현지매물지도에 새로운 매물 접수가 들어왔습니다. 관리자 화면에서 확인해 주세요.",link:{web_url:SITE+"/",mobile_web_url:SITE+"/"},button_title:"매물지도 확인"};
+  async function send(token){
+    return fetch("https://kapi.kakao.com/v2/api/talk/memo/default/send",{
+      method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/x-www-form-urlencoded"},
+      body:new URLSearchParams({template_object:JSON.stringify(template)}),signal:AbortSignal.timeout(12000)
+    });
+  }
+  let r=await send(await getToken(env));
+  if(r.status===401)r=await send(await getToken(env,true));
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok||d.result_code!==0)throw new Error("kakao_send_"+r.status+(Number.isInteger(d.code)?"_"+d.code:""));
+}
+async function submit(req,env,origin) {
+  if(!ORIGINS.has(origin))return json({error:"origin"},403);
+  if(!env.TURNSTILE_SECRET_KEY)return json({error:"not_ready"},503,origin);
+  if(!(req.headers.get("Content-Type")||"").startsWith("application/json"))return json({error:"format"},400,origin);
+  let d;
+  try{d=JSON.parse(await readBody(req,24000));}catch{return json({error:"format"},400,origin);}
+  if(!d||typeof d!=="object"||Array.isArray(d))return json({error:"format"},400,origin);
+  const fields={};
+  for(const [k,max] of Object.entries({name:100,phone:40,type:30,address:300,description:4000})){
+    if(typeof d[k]!=="string"||d[k].length>max)return json({error:"fields"},400,origin);
+    fields[k]={stringValue:d[k].trim()};
+  }
+  if(!fields.name.stringValue||!fields.phone.stringValue||!fields.description.stringValue||
+     !TYPES.has(fields.type.stringValue)||!/^[0-9+() -]{7,40}$/.test(fields.phone.stringValue)||
+     typeof d.id!=="string"||!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(d.id)||
+     typeof d.turnstileToken!=="string"||!d.turnstileToken||d.turnstileToken.length>2048)
+    return json({error:"fields"},400,origin);
+  const check=await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify",{
+    method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({secret:env.TURNSTILE_SECRET_KEY,response:d.turnstileToken,remoteip:req.headers.get("CF-Connecting-IP")||undefined}),signal:AbortSignal.timeout(10000)
+  });
+  const v=await check.json();
+  if(!check.ok||!v.success||v.action!=="inquiry"||v.hostname!==new URL(origin).hostname)return json({error:"verification"},403,origin);
+  const db=await fetch("https://firestore.googleapis.com/v1/"+PROJECT+"/documents:commit",{
+    method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({writes:[{update:{name:PROJECT+"/documents/inquiries/r-"+d.id,fields},currentDocument:{exists:false},updateTransforms:[{fieldPath:"createdAt",setToServerValue:"REQUEST_TIME"}]}]}),signal:AbortSignal.timeout(12000)
+  });
+  if(!db.ok){
+    const e=await db.json().catch(()=>({}));
+    if(e.error?.status==="ALREADY_EXISTS")return json({saved:true,duplicate:true,alerted:null},200,origin);
+    console.warn("inquiry_save_failed",db.status);
+    return json({error:"save_failed"},502,origin);
+  }
+  // Customer details remain in Firestore; the Kakao message is generic.
+  let alerted=true;
+  try{await sendMemo(env);}catch(e){alerted=false;console.warn("inquiry_alert_failed",e.message);}
+  return json({saved:true,alerted},200,origin);
+}
+export default {
+  async fetch(req,env) {
+    const u=new URL(req.url),path=u.pathname,method=req.method,origin=req.headers.get("Origin")||"";
+    if(path==="/submit"&&method==="OPTIONS"){
+      if(!ORIGINS.has(origin))return json({error:"origin"},403);
+      return new Response(null,{status:204,headers:{"Access-Control-Allow-Origin":origin,"Access-Control-Allow-Methods":"POST, OPTIONS","Access-Control-Allow-Headers":"Content-Type","Vary":"Origin","Access-Control-Max-Age":"600"}});
+    }
+    try{
+      if(path==="/submit"&&method==="POST")return await submit(req,env,origin);
+      if(path==="/"&&method==="GET")return page(u.searchParams.get("connected")==="1"?"카카오 인증 연결이 완료되었습니다. 위에서 설정 비밀번호를 입력하고 테스트 알림을 보내세요.":"");
+      if(u.origin!==WORKER)return page("실제 Worker 주소에서 연결해 주세요.",400);
+      if(!env.KAKAO_KV||!env.KAKAO_REST_API_KEY||!env.KAKAO_CLIENT_SECRET||!env.KAKAO_SETUP_KEY||env.KAKAO_SETUP_KEY.length<24)
+        return page("관리자 보안 설정을 확인해 주세요.",503);
+      if((path==="/kakao/connect"||path==="/kakao/test")&&method==="POST"){
+        if(origin!==WORKER||!(req.headers.get("Content-Type")||"").startsWith("application/x-www-form-urlencoded"))
+          return page("허용되지 않은 요청입니다.",403);
+        const key=new URLSearchParams(await readBody(req,4096)).get("setupKey");
+        if(!await sameSecret(key,env.KAKAO_SETUP_KEY))return page("설정 비밀번호를 확인해 주세요.",403);
+        if(path==="/kakao/test"){
+          try{await sendMemo(env,true);return page("테스트 카카오톡 알림을 보냈습니다. 나와의 채팅방을 확인해 주세요.");}
+          catch(e){return page("테스트 실패: "+(e.message.match(/^(kakao_(?:token|send)_\d+(?:_-?\d+)?|not_connected|no_refresh_token)$/)?.[0]||"연결 또는 네트워크 오류"),502);}
+        }
+        const payload=crypto.randomUUID()+"."+Date.now();
+        const state=payload+"."+await signState(payload,env.KAKAO_SETUP_KEY);
+        const login=new URL("https://kauth.kakao.com/oauth/authorize");
+        login.search=new URLSearchParams({client_id:env.KAKAO_REST_API_KEY,redirect_uri:REDIRECT,response_type:"code",scope:"talk_message",state}).toString();
+        return new Response(null,{status:302,headers:{...headers,Location:login.toString(),"Set-Cookie":cookie+"="+state+"; HttpOnly; Secure; SameSite=Lax; Path=/kakao/callback; Max-Age=600"}});
+      }
+      if(path==="/kakao/callback"&&method==="GET"){
+        if(!await validState(u.searchParams.get("state"),req,env.KAKAO_SETUP_KEY)||!u.searchParams.get("code"))
+          return page("인증이 취소되었거나 만료됐습니다. 다시 연결해 주세요.",400,{"Set-Cookie":clearCookie});
+        try{
+          await storeToken(env,await tokenRequest(env,{grant_type:"authorization_code",redirect_uri:REDIRECT,code:u.searchParams.get("code")}));
+          return new Response(null,{status:303,headers:{...headers,Location:WORKER+"/?connected=1","Set-Cookie":clearCookie}});
+        }catch(e){return page("카카오 연결 실패. REST API 키, 시크릿 및 Redirect URI를 확인해 주세요.",502,{"Set-Cookie":clearCookie});}
+      }
+      return json({error:"not_found"},404,origin);
+    }catch(e){
+      console.warn("worker_request_failed");
+      return path==="/submit"?json({error:"server_error"},503,origin):page("요청을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.",503);
+    }
+  }
+};
