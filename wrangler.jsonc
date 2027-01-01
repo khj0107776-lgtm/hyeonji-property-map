@@ -1,0 +1,28 @@
+{
+  "name": "damp-waterfall-fd9f",
+  "main": "kakao-worker.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "keep_vars": true,
+  "kv_namespaces": [
+    {
+      "binding": "KAKAO_KV",
+      "id": "deb87b5c2434492c8079070c48299826"
+    }
+  ],
+  "secrets": {
+    "required": [
+      "KAKAO_REST_API_KEY",
+      "KAKAO_CLIENT_SECRET",
+      "KAKAO_SETUP_KEY"
+    ]
+  },
+  "observability": {
+    "enabled": true,
+    "redact_query_string": true,
+    "logs": {
+      "enabled": true,
+      "invocation_logs": false
+    }
+  }
+}
