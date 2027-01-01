@@ -92,9 +92,9 @@ async function sendMemo(env,test=false) {
   const d=await r.json().catch(()=>({}));
   if(!r.ok||d.result_code!==0)throw new Error("kakao_send_"+r.status+(Number.isInteger(d.code)?"_"+d.code:""));
 }
-async function submit(req,env,origin) {
+async function submit(req,env,origin,ctx) {
   if(!ORIGINS.has(origin))return json({error:"origin"},403);
-  if(!env.TURNSTILE_SECRET_KEY)return json({error:"not_ready"},503,origin);
+  if(!env.INQUIRY_IP_RATE||!env.INQUIRY_BURST_RATE||!env.KAKAO_KV)return json({error:"not_ready"},503,origin);
   if(!(req.headers.get("Content-Type")||"").startsWith("application/json"))return json({error:"format"},400,origin);
   let d;
   try{d=JSON.parse(await readBody(req,24000));}catch{return json({error:"format"},400,origin);}
@@ -107,14 +107,21 @@ async function submit(req,env,origin) {
   if(!fields.name.stringValue||!fields.phone.stringValue||!fields.description.stringValue||
      !TYPES.has(fields.type.stringValue)||!/^[0-9+() -]{7,40}$/.test(fields.phone.stringValue)||
      typeof d.id!=="string"||!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(d.id)||
-     typeof d.turnstileToken!=="string"||!d.turnstileToken||d.turnstileToken.length>2048)
+     (d.website!=null&&d.website!==""))
     return json({error:"fields"},400,origin);
-  const check=await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify",{
-    method:"POST",headers:{"Content-Type":"application/json"},
-    body:JSON.stringify({secret:env.TURNSTILE_SECRET_KEY,response:d.turnstileToken,remoteip:req.headers.get("CF-Connecting-IP")||undefined}),signal:AbortSignal.timeout(10000)
-  });
-  const v=await check.json();
-  if(!check.ok||!v.success||v.action!=="inquiry"||v.hostname!==new URL(origin).hostname)return json({error:"verification"},403,origin);
+  // Limit automated/repeated requests before touching Firestore or Kakao.
+  const ip=req.headers.get("CF-Connecting-IP")||"unknown";
+  const [ipLimit,burstLimit]=await Promise.all([env.INQUIRY_IP_RATE.limit({key:ip}),env.INQUIRY_BURST_RATE.limit({key:"inquiry"})]);
+  if(!ipLimit.success||!burstLimit.success)return json({error:"rate_limited"},429,origin);
+  if(env.TURNSTILE_SECRET_KEY){
+    if(typeof d.turnstileToken!=="string"||!d.turnstileToken||d.turnstileToken.length>2048)return json({error:"verification"},403,origin);
+    const check=await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify",{
+      method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({secret:env.TURNSTILE_SECRET_KEY,response:d.turnstileToken,remoteip:ip}),signal:AbortSignal.timeout(10000)
+    });
+    const v=await check.json();
+    if(!check.ok||!v.success||v.action!=="inquiry"||v.hostname!==new URL(origin).hostname)return json({error:"verification"},403,origin);
+  }
   const db=await fetch("https://firestore.googleapis.com/v1/"+PROJECT+"/documents:commit",{
     method:"POST",headers:{"Content-Type":"application/json"},
     body:JSON.stringify({writes:[{update:{name:PROJECT+"/documents/inquiries/r-"+d.id,fields},currentDocument:{exists:false},updateTransforms:[{fieldPath:"createdAt",setToServerValue:"REQUEST_TIME"}]}]}),signal:AbortSignal.timeout(12000)
@@ -127,18 +134,19 @@ async function submit(req,env,origin) {
   }
   // Customer details remain in Firestore; the Kakao message is generic.
   let alerted=true;
-  try{await sendMemo(env);}catch(e){alerted=false;console.warn("inquiry_alert_failed",e.message);}
+  try{const sending=sendMemo(env);ctx?.waitUntil(sending.catch(()=>{}));await sending;}catch(e){alerted=false;console.warn("inquiry_alert_failed",e.message);}
   return json({saved:true,alerted},200,origin);
 }
 export default {
-  async fetch(req,env) {
+  async fetch(req,env,ctx) {
     const u=new URL(req.url),path=u.pathname,method=req.method,origin=req.headers.get("Origin")||"";
     if(path==="/submit"&&method==="OPTIONS"){
       if(!ORIGINS.has(origin))return json({error:"origin"},403);
       return new Response(null,{status:204,headers:{"Access-Control-Allow-Origin":origin,"Access-Control-Allow-Methods":"POST, OPTIONS","Access-Control-Allow-Headers":"Content-Type","Vary":"Origin","Access-Control-Max-Age":"600"}});
     }
     try{
-      if(path==="/submit"&&method==="POST")return await submit(req,env,origin);
+      if(path==="/submit"&&method==="POST")return await submit(req,env,origin,ctx);
+      if(path==="/health"&&method==="GET")return json({ready:!!(env.INQUIRY_IP_RATE&&env.INQUIRY_BURST_RATE&&env.KAKAO_KV&&env.KAKAO_REST_API_KEY&&env.KAKAO_CLIENT_SECRET)},200,origin);
       if(path==="/"&&method==="GET")return page(u.searchParams.get("connected")==="1"?"카카오 인증 연결이 완료되었습니다. 위에서 설정 비밀번호를 입력하고 테스트 알림을 보내세요.":"");
       if(u.origin!==WORKER)return page("실제 Worker 주소에서 연결해 주세요.",400);
       if(!env.KAKAO_KV)return page("저장 공간 KAKAO_KV 연결이 누락되었습니다.",503);
