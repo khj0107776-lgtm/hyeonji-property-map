@@ -719,7 +719,7 @@ placeholder="예: 5대">
 
 <input
 id="fBathroom"
-placeholder="예: 1개" value="1개">
+placeholder="1개 (기본값·미확인)" value="">
 
 </div>
 
@@ -1521,6 +1521,14 @@ const HDETAIL_ALIASES={
 function hDetailText(v){return v===undefined||v===null?"":String(v).trim();}
 function hDetailHas(v){return hDetailText(v)!==""&&!/^(?:[-–—]+|미확인|미기재|미입력|정보\s*없음|확인\s*필요|선택|unknown|null|undefined|N\/A)$/i.test(hDetailText(v));}
 function hDetailFirst(obj,keys){for(const k of keys){if(hDetailHas(obj?.[k]))return hDetailText(obj[k]);}return "";}
+function bathroomLabel(p){
+  const v=hDetailFirst(p,HDETAIL_ALIASES.bathroom);
+  if(!v||/^(?:확인\s*안됨|확인\s*불가|미상|미정|확인\s*요망)$/.test(v))return "1개 (기본값·미확인)";
+  return /^\d+$/.test(v)?v+"개":v;
+}
+function bathroomEditValue(p){
+  return bathroomLabel(p)==="1개 (기본값·미확인)"?"":hDetailFirst(p,HDETAIL_ALIASES.bathroom);
+}
 function hDetailDate(v){
   let t=hDetailText(v), m=t.match(/^(\d{4})\s*(?:년|[-./])\s*(\d{1,2})\s*(?:월|[-./])\s*(\d{1,2})(?:\s*일)?(?:\s*[.(]|$)/);
   if(!m)m=t.match(/^(\d{4})(\d{2})(\d{2})$/);
@@ -1715,7 +1723,7 @@ function normalizeEditPropertyData(target){
     managementFee:firstExistingValue(target,["managementFee","관리비","관리비(만원)"],""),
     totalParking:firstExistingValue(target,["totalParking","총주차대수","주차"],br.parkingCount||""),
     elevator:firstExistingValue(target,["elevator","엘리베이터","승강기"],Number(br.elevatorCount||0)>0?"있음":(String(br.elevatorCount||"")==="0"?"없음":"")),
-    bathroom:firstExistingValue(target,["bathroom","욕실","욕실수"],"1개"),
+    bathroom:bathroomEditValue(target),
     approvalDate:hDetailDate(hDetailExisting(target,"approvalDate")),
     moveInDate:hDetailMoveDisplay(target),
     direction:hDetailDirection(hDetailExisting(target,"direction")),
@@ -2071,7 +2079,7 @@ document
 
 document
 .getElementById("fBathroom")
-.value="1개";
+.value="";
 
 
 document
@@ -4493,7 +4501,7 @@ window.openDetailPage=function(id){
       '<div class="detail-row">'+
       '<div class="detail-label">욕실</div>'+
       '<div class="detail-value">'+
-      escapeHtml(p.bathroom||"-")+
+      escapeHtml(bathroomLabel(p))+
       '</div></div>'+
       '<div class="detail-row">'+
       '<div class="detail-label">사용승인일</div>'+
@@ -4970,7 +4978,7 @@ window.saveProperty=async function(){
     elevator: document.getElementById("fElevator").value.trim(),
 
     bathroom:
-      (document.getElementById("fBathroom").value.trim() || "1개"),
+      bathroomEditValue({bathroom:document.getElementById("fBathroom").value}),
     approvalDate:
       document.getElementById("fApprovalDate").value.trim(),
     moveInDate:
@@ -5268,7 +5276,7 @@ window.renderRegisteredProperties=function(){
       '<td>'+escapeHtml(mainUse)+'</td>'+ 
       '<td>'+escapeHtml((function(v){if(!v)return "-";const t=String(v);return /^\s*[\d,.]+\s*$/.test(t)?numberFormat(t)+"만원":t;})(p.managementFee))+'</td>'+ 
       '<td>'+escapeHtml(totalParking)+'</td>'+ 
-      '<td>'+escapeHtml(p.bathroom||"-")+'</td>'+ 
+      '<td>'+escapeHtml(bathroomLabel(p))+'</td>'+ 
       '<td>'+escapeHtml(hDetailDate(hDetailExisting(p,"approvalDate"))||hDetailExisting(p,"approvalDate")||"-")+'</td>'+ 
       '<td>'+escapeHtml(hDetailDirection(hDetailExisting(p,"direction"))||hDetailExisting(p,"direction")||"-")+'</td>'+
       '<td>'+escapeHtml(hDetailMoveDisplay(p))+'</td>'+ 
@@ -5334,7 +5342,7 @@ window.downloadRegisteredPropertiesExcel=function(){
       "주용도":mainUse,
       "관리비":managementFee,
       "총주차대수":totalParking,
-      "욕실":p.bathroom||"",
+      "욕실":bathroomLabel(p),
       "사용승인일":hDetailDate(hDetailExisting(p,"approvalDate"))||hDetailExisting(p,"approvalDate"),
       "방향":hDetailDirection(hDetailExisting(p,"direction"))||hDetailExisting(p,"direction"),
       "입주가능일":hDetailMoveDisplay(p),
@@ -5745,6 +5753,7 @@ if(hDetailHas(data.approvalDate)){
   else data.approvalDate=hDetailDate(data.approvalDate)||data.approvalDate;
 }
 if(hDetailHas(data.direction))data.direction=hDetailDirection(data.direction)||data.direction;
+if(data.bathroom==="1개 (기본값·미확인)")data.bathroom="";
 if(hDetailHas(data.bathroom)){const b=hDetailFromRows({"방/욕실 수":data.bathroom});if(b.bathroom!==undefined)data.bathroom=b.bathroom;}
 data.daangnNumber=getDaangnNumber(data);
 if(data.daangnNumber&&(!data.detailUrl||(normalizeDaangnNumber(data.detailUrl)&&normalizeDaangnNumber(data.detailUrl)!==data.daangnNumber)))data.detailUrl=getDaangnUrl(data.daangnNumber);
@@ -8030,7 +8039,7 @@ window.addEventListener("popstate",function(){
       managementFee:first(p,["managementFee","관리비","관리비(만원)"],""),
       totalParking:first(p,["totalParking","총주차대수","주차"],first(br,["parkingCount"],"")),
       elevator:first(p,["elevator","엘리베이터","승강기"],Number(first(br,["elevatorCount"],0))>0?"있음":(String(first(br,["elevatorCount"],""))==="0"?"없음":"")),
-      bathroom:first(p,["bathroom","욕실","욕실수"],"1개"),
+      bathroom:bathroomEditValue(p),
       approvalDate:hDetailDate(hDetailExisting(p,"approvalDate")),
       moveInDate:hDetailMoveDisplay(p),
       direction:hDetailDirection(hDetailExisting(p,"direction")),
