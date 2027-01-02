@@ -149,18 +149,20 @@ async function daangnDetails(req,env,origin){
   if(!(req.headers.get("Content-Type")||"").startsWith("application/json"))return json({error:"format"},400,origin);
   let d;try{d=JSON.parse(await readBody(req,16000));}catch{return json({error:"format"},400,origin);}
   if(!d||typeof d.id!=="string"||!/^\d{1,20}$/.test(d.id)||typeof d.idToken!=="string"||d.idToken.length>12000)return json({error:"format"},400,origin);
+  let stage="rate";try{
   const limit=await env.DETAIL_RATE.limit({key:req.headers.get("CF-Connecting-IP")||"unknown"});
   if(!limit.success)return json({error:"rate_limited"},429,origin);
-  const verify=await fetch("https://identitytoolkit.googleapis.com/v1/accounts:lookup?key="+encodeURIComponent(DETAIL_FIREBASE_KEY),{
+  stage="identity";const verify=await fetch("https://identitytoolkit.googleapis.com/v1/accounts:lookup?key="+encodeURIComponent(DETAIL_FIREBASE_KEY),{
     method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({idToken:d.idToken}),signal:AbortSignal.timeout(10000)
   });
   if(!verify.ok)return json({error:"auth"},401,origin);
   const account=(await verify.json()).users?.[0];
   if(!account||account.email!==DETAIL_ADMIN_EMAIL||!account.emailVerified||account.disabled)return json({error:"auth"},403,origin);
-  const src=await fetch("https://realty.daangn.com/articles/"+d.id,{
-    method:"GET",redirect:"error",headers:{"Accept":"text/html","Accept-Language":"ko-KR,ko;q=0.9"},signal:AbortSignal.timeout(15000)
+  stage="source";let src=await fetch("https://realty.daangn.com/articles/"+d.id,{
+    method:"GET",redirect:"manual",headers:{"Accept":"text/html","Accept-Language":"ko-KR,ko;q=0.9"},signal:AbortSignal.timeout(15000)
   });
-  if(!src.ok||!(src.headers.get("Content-Type")||"").includes("text/html"))return json({error:"source_unavailable",status:src.status},502,origin);
+  if(src.status>=300&&src.status<400){const u=new URL(src.headers.get("location"),src.url);if(u.origin==="https://realty.daangn.com"&&u.pathname.replace(/\/$/,"")==="/articles/"+d.id)src=await fetch(u.href,{redirect:"manual",signal:AbortSignal.timeout(15000)});}
+  stage="parse";if(!src.ok||!(src.headers.get("Content-Type")||"").includes("text/html"))return json({error:"source_unavailable",status:src.status},502,origin);
   const raw=Object.create(null);
   let rewriter=new HTMLRewriter();
   for(const label of DETAIL_LABELS){
@@ -175,7 +177,7 @@ async function daangnDetails(req,env,origin){
   const rows={};
   for(const label of DETAIL_LABELS){const v=(raw[label]||"").replace(/\s+/g," ").replace(/\s*상세보기\s*$/,"").trim();if(v)rows[label]=v;}
   if(rows["매물번호"]!==d.id||Object.keys(rows).length<2)return json({error:"source_unavailable"},502,origin);
-  return json({id:d.id,rows},200,origin);
+  return json({id:d.id,rows},200,origin);}catch(e){return json({error:"detail_"+stage+"_"+(e.name==="TimeoutError"?"timeout":"failed")},502,origin);}
 }
 
 export default {
